@@ -209,7 +209,7 @@ export class RankingService {
              MAX(m.publishedAt) AS last
       FROM mentions m
       WHERE m.projectId = ${projectId} AND m.isGroup = 1
-      GROUP BY name
+      GROUP BY LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.where')), 190)
       ORDER BY total DESC
       LIMIT 200`;
     return rows
@@ -265,7 +265,7 @@ export class RankingService {
         rows = await this.prisma.$queryRaw<Raw[]>`
           SELECT CASE WHEN m.isGroup = 1 THEN 'FACEBOOK_GROUP' ELSE m.channel END AS k, ${C}
           FROM mentions m WHERE ${where} ${brandExists}
-          GROUP BY k`;
+          GROUP BY CASE WHEN m.isGroup = 1 THEN 'FACEBOOK_GROUP' ELSE m.channel END`;
         break;
       case 'keyword':
         rows = await this.prisma.$queryRaw<Raw[]>`
@@ -279,7 +279,7 @@ export class RankingService {
         rows = await this.prisma.$queryRaw<Raw[]>`
           SELECT LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.where')), 190) AS k, ${C}
           FROM mentions m WHERE ${where} ${brandExists} AND m.isGroup = 1
-          GROUP BY k`;
+          GROUP BY LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.where')), 190)`;
         break;
       case 'circle':
       case 'region': {
@@ -301,7 +301,7 @@ export class RankingService {
         rows = await this.prisma.$queryRaw<Raw[]>`
           SELECT ${dim === 'area' ? Prisma.sql`m.area` : Prisma.sql`m.city`} AS k, ${C}
           FROM mentions m WHERE ${where} ${brandExists}
-          GROUP BY k`;
+          GROUP BY ${dim === 'area' ? Prisma.sql`m.area` : Prisma.sql`m.city`}`;
         break;
       default: {
         // province: group codes into province names (Zanroo uses older codes too)

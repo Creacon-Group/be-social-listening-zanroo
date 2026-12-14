@@ -138,7 +138,7 @@ export class ExecutiveService {
       JOIN brands b ON b.id = mb.brandId
       WHERE ${mentionSqlWhere(f)}
         ${f.brandIds ? Prisma.sql`AND mb.brandId IN (${Prisma.join(f.brandIds)})` : Prisma.empty}
-      GROUP BY mb.brandId, b.name, b.isOwn, channel`;
+      GROUP BY mb.brandId, b.name, b.isOwn, ${CHANNEL_KEY}`;
 
     const channelTotals = new Map<string, number>();
     for (const r of rows)
