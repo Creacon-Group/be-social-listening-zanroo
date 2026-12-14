@@ -276,7 +276,37 @@ export class ExecutiveBriefService {
       }));
   }
 
-  private view(row: {
+  /** Cited posts, so "See the evidence" can show them without another round trip. */
+  private async evidence(content: BriefContent) {
+    const ids = [...new Set(content.actions.flatMap((a) => a.citations))];
+    if (!ids.length) return [];
+    const rows = await this.prisma.mention.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true,
+        title: true,
+        content: true,
+        url: true,
+        channel: true,
+        isGroup: true,
+        publishedAt: true,
+        sentimentLabel: true,
+        authorName: true,
+        authorHandle: true,
+      },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      text: (r.content || r.title || '').replace(/\s+/g, ' ').slice(0, 280),
+      url: r.url,
+      channel: r.isGroup ? 'FACEBOOK_GROUP' : r.channel,
+      date: r.publishedAt.toISOString(),
+      sentiment: r.sentimentLabel,
+      author: r.authorName ?? r.authorHandle,
+    }));
+  }
+
+  private async view(row: {
     id: number;
     periodFrom: Date;
     periodTo: Date;
@@ -293,6 +323,7 @@ export class ExecutiveBriefService {
       },
       filter: row.filter,
       ...(row.content as BriefContent),
+      evidence: await this.evidence(row.content as BriefContent),
       divisions: DIVISIONS,
       model: row.model,
       createdAt: row.createdAt,
