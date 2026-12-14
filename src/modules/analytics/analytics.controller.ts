@@ -4,6 +4,13 @@ import { ApiTags } from '@nestjs/swagger';
 import { MentionFilterDto } from '../mentions/mention-filter.js';
 import { INTERVALS, type Interval } from './analytics.repository.js';
 import {
+  RANK_COMPARES,
+  RANK_DIMENSIONS,
+  type RankCompare,
+  type RankDimension,
+  RankingService,
+} from './ranking.service.js';
+import {
   type AccountTypeName,
   AnalyticsService,
   type InfluencerSort,
@@ -16,7 +23,34 @@ const intervalOf = (v?: string) =>
 @ApiTags('analytics')
 @Controller('projects/:projectId/analytics')
 export class AnalyticsController {
-  constructor(private readonly analytics: AnalyticsService) {}
+  constructor(
+    private readonly analytics: AnalyticsService,
+    private readonly rankings: RankingService,
+  ) {}
+
+  /**
+   * Delta ranking: ?dimension=topic|brand|province|area|channel|keyword|group
+   * &compare=wow|mom|yoy&min=3. Windows end on the filter's last day.
+   */
+  @Get('ranking')
+  @RequirePermission('overview.view', 'topics.view', 'competitors.view')
+  ranking(
+    @Param('projectId', ParseIntPipe) projectId: number,
+    @Query() filter: MentionFilterDto,
+    @Query('dimension') dimension?: string,
+    @Query('compare') compare?: string,
+    @Query('min') min?: string,
+  ) {
+    return this.rankings.ranking(projectId, filter, {
+      dimension: RANK_DIMENSIONS.includes(dimension as RankDimension)
+        ? (dimension as RankDimension)
+        : 'topic',
+      compare: RANK_COMPARES.includes(compare as RankCompare)
+        ? (compare as RankCompare)
+        : 'wow',
+      minMentions: Math.min(Math.max(Number(min) || 3, 1), 1000),
+    });
+  }
 
   /** Latest data date: the FilterBar uses it to label presets ("Last 7 Days (24–30 Sep)"). */
   @Get('data-as-of')

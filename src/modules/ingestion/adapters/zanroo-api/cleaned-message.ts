@@ -1,5 +1,5 @@
 import type { SourceRecord } from '../../domain/normalized-mention.js';
-import { parseChannel } from '../excel/excel-parsers.js';
+import { isGroupChannel, parseChannel } from '../excel/excel-parsers.js';
 
 /**
  * A Zanroo Listening message after another system has flattened it (the "cleaned" shape the
@@ -116,6 +116,7 @@ export function cleanedMessageToRecord(m: CleanedMessage): SourceRecord {
         tags: tags.length ? tags : undefined,
         extra: {
           where: m.on_user?.name,
+          ...(isGroupChannel(m.channel) && { group: true }),
           mediaType: m.post_type ?? undefined,
           preview: { images },
         },

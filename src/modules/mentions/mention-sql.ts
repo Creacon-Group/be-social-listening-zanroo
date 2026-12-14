@@ -33,6 +33,20 @@ const jsonInt = (path: string) =>
 const jsonText = (path: string, max: number) =>
   Prisma.sql`LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.extra, ${path})), ${max})`;
 
+const hascProvince = Prisma.sql`NULLIF(LEFT(SUBSTRING_INDEX(JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.hasc')), '.', 2), 50), '')`;
+const textProvince = Prisma.sql`NULLIF(LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.loc.province')), 50), '')`;
+const textCity = Prisma.sql`NULLIF(LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.loc.city')), 80), 'null')`;
+
+/**
+ * Location columns: Zanroo's HASC first, else the place found in the post text (extra.loc).
+ * A location an analyst set by hand (locationSource = 'manual') is kept. MySQL applies SET
+ * assignments left to right, so locationSource is written last and the CASEs read the old value.
+ */
+export const locationSet =
+  () => Prisma.sql`m.province = CASE WHEN m.locationSource = 'manual' THEN m.province ELSE COALESCE(${hascProvince}, ${textProvince}) END,
+  m.city = CASE WHEN m.locationSource = 'manual' THEN m.city WHEN ${hascProvince} IS NOT NULL AND ${hascProvince} <> COALESCE(${textProvince}, '') THEN NULL ELSE ${textCity} END,
+  m.locationSource = CASE WHEN m.locationSource = 'manual' THEN 'manual' WHEN ${hascProvince} IS NOT NULL THEN 'hasc' WHEN ${textProvince} IS NOT NULL THEN 'text' ELSE NULL END`;
+
 /** Owned / paid columns, recomputed when an analyst re-tags an account. */
 export const ownedPaidSet = () =>
   Prisma.sql`m.isOwned = ${ownedSource()}, m.isPaid = ${paidSource()}`;
@@ -49,7 +63,8 @@ export const derivedSet = () => Prisma.sql`${ownedPaidSet()},
     ' ',
   )} ELSE 0 END,
   m.gender = ${jsonText('$.gender', 50)},
-  m.province = LEFT(SUBSTRING_INDEX(JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.hasc')), '.', 2), 50),
+  ${locationSet()},
+  m.isGroup = COALESCE(JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.group')) = 'true', 0),
   m.country = ${jsonText('$.country', 100)},
   m.bookmarks = ${jsonInt('$.preview.bookmarks')},
   m.reactLove = ${jsonInt('$.reactions.love')},
@@ -96,6 +111,16 @@ export function mentionSqlWhere(f: ResolvedFilter): Prisma.Sql {
   if (f.voice === 'earned') p.push(Prisma.sql`NOT ${ownedSql()}`);
   if (f.paid === 'paid') p.push(paidSql());
   if (f.paid === 'organic') p.push(Prisma.sql`NOT ${paidSql()}`);
+  if (f.source === 'group') p.push(Prisma.sql`m.isGroup = 1`);
+  if (f.source === 'regular') p.push(Prisma.sql`m.isGroup = 0`);
+  if (f.provinceCodes)
+    p.push(
+      f.provinceCodes.length
+        ? Prisma.sql`m.province IN (${Prisma.join(f.provinceCodes)})`
+        : Prisma.sql`1 = 0`,
+    );
+  if (f.location === 'known') p.push(Prisma.sql`m.province IS NOT NULL`);
+  if (f.location === 'unknown') p.push(Prisma.sql`m.province IS NULL`);
   if (f.keywords)
     p.push(
       Prisma.sql`(${Prisma.join(

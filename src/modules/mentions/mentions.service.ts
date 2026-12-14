@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service.js';
 import { Prisma as PSql, type Prisma } from '../../generated/prisma/client.js';
 import { brandExistsSql, mentionSqlWhere } from './mention-sql.js';
+import { provinceName } from '../locations/areas.js';
 import {
   type MentionFilterDto,
   FilterResolver,
@@ -72,6 +73,10 @@ const mentionSelect = {
   sentimentLabel: true,
   tags: true,
   extra: true,
+  province: true,
+  city: true,
+  locationSource: true,
+  isGroup: true,
   brands: {
     select: { brand: { select: { id: true, name: true, isOwn: true } } },
   },
@@ -87,10 +92,21 @@ type Extra = {
 } | null;
 
 /** Card data for the Mentions page; `where` is the account whose post a comment replies to. */
-const toView = ({ brands, categories, extra, ...m }: MentionRow) => {
+const toView = ({
+  brands,
+  categories,
+  extra,
+  province,
+  city,
+  locationSource,
+  ...m
+}: MentionRow) => {
   const x = extra as Extra;
   return {
     ...m,
+    location: province
+      ? { province: provinceName(province), city, source: locationSource }
+      : null,
     brands: brands.map((b) => b.brand),
     categories: categories.map((c) => c.category),
     preview: {

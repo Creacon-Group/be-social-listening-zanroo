@@ -79,3 +79,19 @@ Guards run in order: rate limit → JWT (role re-read from the database on every
 - Routes with `:projectId` declare `@RequirePermission(...)` (any of). Endpoints shared by several pages list every page that uses them, e.g. `analytics/competitors` accepts `overview.view` or `competitors.view`. Non-members get 404 (the project is not revealed); members without the permission get 403.
 - `GET /projects/:projectId/access` returns `{ role, permissions }`; the frontend uses it to hide menus and show its 403 screen. The backend remains the enforcement point.
 - Superadmin management lives under `/admin/*` (`AdminController`): projects, brands, members and their permissions, user roles.
+
+## Areas, private groups, delta ranking, executive summary (Dec 2026)
+
+Deploy: `npm run db:deploy` (migration `20261214090000_areas_groups_executive`), then `npm run db:backfill-derived` (fills `isGroup` and the location columns from HASC), then **Settings → Areas → Detect locations** (or `POST /projects/:id/locations/detect` until `done`) to find places in the text of existing mentions.
+
+**Location.** `mentions.province` (HASC-style code) and `mentions.city` come from, in order: a location an analyst set (`PATCH /projects/:id/mentions/:mentionId/location`, `locationSource = 'manual'`, kept by every recompute), Zanroo's HASC (`'hasc'`), or a place named in the title/text (`'text'`, `extra.loc`, written on ingestion by `src/modules/locations/places.ts`). Names that are also ordinary words (malang, serang, padang, kisaran…) only count after a place word ("di", "dari", "area", "kota"…). `GET /projects/:id/analytics/areas` returns located vs unlocated, the source split, area groups and provinces with change vs the previous period, top cities, topics and brand SOV.
+
+**Area groups.** `projects.areaGroups` = `{ area: [province names] }`; null uses the placeholder grouping in `locations/areas.ts` until the client's area master arrives (`PUT /projects/:id/locations/area-groups`). Filters: `provinces=`, `areas=` (names), `location=known|unknown`.
+
+**Private groups.** Zanroo channel `facebook_group` is stored as `FACEBOOK` with `extra.group = true` → `mentions.isGroup`. Filter `source=regular|group`. Rankings and the executive matrix show groups as their own channel (`FACEBOOK_GROUP`).
+
+**Delta ranking.** `GET /projects/:id/analytics/ranking?dimension=topic|brand|province|area|channel|keyword|group&compare=wow|mom|yoy&min=3`. Windows end on the filter's last day: wow = last 7 days vs the 7 before; mom = month so far vs the same days of the previous month; yoy = month so far vs the same days a year earlier. Competition ranking (1, 1, 3); `deltaRank = rankPrev − rank` (positive = up); status `up|down|same|new|out`; items under `min` mentions are not ranked; no deltas when the previous window is empty (`enoughHistory = false`).
+
+**Keyword suggestions.** `POST /projects/:id/categories/suggest-keywords` `{ name, zanrooTags, keywords }`: the AI model proposes keywords from sample posts of the topic; each is counted over the project (`matches`, `newMatches` = posts the topic does not catch yet). Without a model, words that stand out in the sample are offered (`source: 'frequency'`).
+
+**Executive summary.** `GET /projects/:id/executive` (headline, brand × channel position: leading / near = ≥ 80% of the leader's share / behind, thread types, main topics, most discussed threads, top areas), `GET …/executive/moments?year=` (own brands vs strongest competitor on owned posts per calendar moment, `executive/moments.ts`), `GET …/executive/prices` (quota + price pairs found in posts, side by side per quota), `GET|POST …/executive/brief` (AI: key messages, what happened, what to do, action plan with owner = one of the placeholder divisions in `executive-brief.service.ts`). Thread type: negative = complaint, asks something = question, positive = praise, else discussion.

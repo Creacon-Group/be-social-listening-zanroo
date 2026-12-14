@@ -44,4 +44,9 @@ export const PROVINCES: Record<string, string> = {
   'ID.SE': 'Sulawesi Selatan',
   'ID.IB': 'Papua Barat',
   'ID.IJ': 'Papua',
+  // Provinces created in 2022 (no HASC code yet); used by the text detector.
+  'ID.PS': 'Papua Selatan',
+  'ID.PT': 'Papua Tengah',
+  'ID.PP': 'Papua Pegunungan',
+  'ID.PD': 'Papua Barat Daya',
 };

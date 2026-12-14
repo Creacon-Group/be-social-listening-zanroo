@@ -334,6 +334,10 @@ export class InsightsService {
       channels: sorted(dto.channels),
       sentiments: sorted(dto.sentiments),
       brandIds: sorted(dto.brandIds),
+      // Only stored when set, so briefings written before these filters existed still match.
+      ...(dto.source && { source: dto.source }),
+      ...(dto.provinces?.length && { provinces: sorted(dto.provinces) }),
+      ...(dto.areas?.length && { areas: sorted(dto.areas) }),
     };
   }
 

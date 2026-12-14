@@ -3,6 +3,7 @@ import { PrismaService } from '../../database/prisma.service.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { derivedSet } from './mention-sql.js';
 import { keywordKey } from '../../common/keywords.js';
+import { detectPlace } from '../locations/places.js';
 import type {
   IngestionContext,
   ResolvedMention,
@@ -28,6 +29,8 @@ const BACKFILL_KEYS = [
   'keywords',
   'keywordType',
   'reactions',
+  'loc',
+  'group',
 ] as const;
 
 const backfillPatch = (extra?: Record<string, unknown>) => {
@@ -40,9 +43,29 @@ const backfillPatch = (extra?: Record<string, unknown>) => {
   return Object.keys(patch).length ? JSON.stringify(patch) : null;
 };
 
+/**
+ * Place named in the post, for the area deep dive when Zanroo sends no HASC location.
+ * Stored as extra.loc; derivedSet copies it into province / city.
+ */
+export const locOf = (m: {
+  title?: string | null;
+  content?: string | null;
+}) => {
+  const p = detectPlace([m.title, m.content].filter(Boolean).join(' \n '));
+  return p ? { province: p.province, city: p.city } : undefined;
+};
+
 /** The raw Zanroo keywords are kept on the row: keyword and campaign breakdowns read them. */
-const withKeywords = (m: ResolvedMention['mention']) =>
-  m.brandKeywords.length ? { ...m.extra, keywords: m.brandKeywords } : m.extra;
+const withKeywords = (m: ResolvedMention['mention']) => {
+  const loc = locOf(m);
+  return m.brandKeywords.length || loc
+    ? {
+        ...m.extra,
+        ...(m.brandKeywords.length && { keywords: m.brandKeywords }),
+        ...(loc && { loc }),
+      }
+    : m.extra;
+};
 
 const union = <T>(a?: T[], b?: T[]) =>
   a || b ? [...new Set([...(a ?? []), ...(b ?? [])])] : undefined;

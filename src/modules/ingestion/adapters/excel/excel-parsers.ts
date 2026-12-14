@@ -43,19 +43,24 @@ const CHANNEL_ALIASES: Record<string, Channel> = {
   online_news: Channel.ONLINE_NEWS,
   news_portal: Channel.ONLINE_NEWS,
   facebook: Channel.FACEBOOK,
+  facebook_group: Channel.FACEBOOK, // private groups Zanroo monitors; isGroupChannel marks them
   youtube: Channel.YOUTUBE,
   blog: Channel.BLOG,
 };
 
+const channelKey = (v: unknown) =>
+  String(v ?? '')
+    .trim()
+    .toLowerCase()
+    .split(' ')
+    .join('_');
+
+/** Zanroo's channel for posts in Facebook groups it monitors (often private groups). */
+export const isGroupChannel = (v: unknown) =>
+  channelKey(v) === 'facebook_group';
+
 export function parseChannel(v: unknown): Channel {
-  const ch =
-    CHANNEL_ALIASES[
-      String(v ?? '')
-        .trim()
-        .toLowerCase()
-        .split(' ')
-        .join('_')
-    ];
+  const ch = CHANNEL_ALIASES[channelKey(v)];
   if (!ch) throw new Error(`unknown channel: ${String(v)}`);
   return ch;
 }

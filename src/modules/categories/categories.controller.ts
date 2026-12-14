@@ -22,6 +22,7 @@ import {
   MaxLength,
 } from 'class-validator';
 import { CategoriesService } from './categories.service.js';
+import { KeywordSuggestionsService } from './keyword-suggestions.service.js';
 
 class CategoryRulesDto {
   @IsOptional()
@@ -39,6 +40,12 @@ class CategoryRulesDto {
   keywords?: string[];
 }
 
+class SuggestKeywordsDto extends CategoryRulesDto {
+  @IsString()
+  @Length(1, 80)
+  name!: string;
+}
+
 class CategoryDto extends CategoryRulesDto {
   @IsString()
   @Length(1, 80)
@@ -52,7 +59,21 @@ class CategoryDto extends CategoryRulesDto {
 @ApiTags('categories')
 @Controller('projects/:projectId/categories')
 export class CategoriesController {
-  constructor(private readonly categories: CategoriesService) {}
+  constructor(
+    private readonly categories: CategoriesService,
+    private readonly suggestions: KeywordSuggestionsService,
+  ) {}
+
+  /** AI keyword suggestions for a topic (new or being edited), each with its match count. */
+  @Post('suggest-keywords')
+  @RequirePermission('categories.manage')
+  @HttpCode(HttpStatus.OK)
+  suggestKeywords(
+    @Param('projectId', ParseIntPipe) projectId: number,
+    @Body() dto: SuggestKeywordsDto,
+  ) {
+    return this.suggestions.suggest(projectId, dto);
+  }
 
   @Get()
   list(@Param('projectId', ParseIntPipe) projectId: number) {

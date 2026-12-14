@@ -1,5 +1,5 @@
 import type { SourceRecord } from '../../domain/normalized-mention.js';
-import { parseChannel } from '../excel/excel-parsers.js';
+import { isGroupChannel, parseChannel } from '../excel/excel-parsers.js';
 import {
   type CleanedMessage,
   cleanedMessageToRecord,
@@ -134,6 +134,7 @@ export function zanrooMessageToRecord(m: ZanrooMessage): SourceRecord {
         tags: tags.length ? tags : undefined,
         extra: {
           where: info.on?.name ?? m.domain,
+          ...(isGroupChannel(m.channel ?? m.platform) && { group: true }),
           country,
           hashtags: info.tags?.length ? info.tags : undefined,
           preview: { images },

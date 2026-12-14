@@ -12,6 +12,7 @@ import {
   asString,
   categoriesOf,
   followersFor,
+  isGroupChannel,
   parseChannel,
   parsePublishedAt,
   parseSentimentLabel,
@@ -185,6 +186,7 @@ export class ExcelIngestionSource implements IngestionSource<ExcelSourceInput> {
           tags: tags.length ? [...new Set(tags)] : undefined,
           extra: {
             where: asString(raw.source_name),
+            ...(isGroupChannel(raw.channel) && { group: true }),
             country: asString(raw.country),
             types: asString(raw.types),
             keywordType: asString(raw.keyword_type),

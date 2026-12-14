@@ -111,6 +111,9 @@ model Project {
   /// Zanroo keywords (lowercased) marked "not a brand": hidden from the unmapped list and upload warnings.
   ignoredKeywords Json?
 
+  /// Area groups: { "<area name>": ["<province name>", ...] }. null = the built-in dummy grouping (src/modules/locations/areas.ts).
+  areaGroups Json?
+
   members      ProjectMember[]
   brands       Brand[]
   mentions     Mention[]
@@ -121,6 +124,7 @@ model Project {
   accounts     AccountProfile[]
   geoPrompts   GeoPrompt[]
   geoBatches   GeoBatch[]
+  executiveBriefs ExecutiveBrief[]
 
   @@map("projects")
 }
@@ -197,7 +201,12 @@ model Mention {
   isPaid         Boolean @default(false) // author's account tagged paid
   tierRank       Int     @default(0) @db.TinyInt // highest Zanroo influencer tier, 0 = none
   gender         String? @db.VarChar(50)
-  province       String? @db.VarChar(50) // first two parts of the HASC code, e.g. ID.JK
+  province       String? @db.VarChar(50) // province code, e.g. ID.JK: HASC from Zanroo, else found in the text, or set by hand
+  city           String? @db.VarChar(80) // city / regency found in the text or set by hand
+  /// Where province/city came from: hasc (Zanroo) | text (found in the post) | manual (set by an analyst). null = unknown.
+  locationSource String? @db.VarChar(10)
+  /// Posted in a (private) Facebook group that Zanroo monitors (channel facebook_group).
+  isGroup        Boolean @default(false)
   country        String? @db.VarChar(100)
   bookmarks      Int     @default(0)
   reactLove      Int     @default(0)
@@ -221,6 +230,7 @@ model Mention {
   // Covering index for the dashboard totals: no table reads for overview, trend, channels.
   @@index([projectId, publishedAt, channel, sentimentLabel, isOwned, isPaid, engagements, reach, views], map: "mentions_agg_idx")
   @@index([projectId, authorHandle], map: "mentions_author_idx")
+  @@index([projectId, province, publishedAt], map: "mentions_province_idx")
   @@map("mentions")
 }
 
@@ -357,6 +367,25 @@ model AiInsight {
 
   @@index([projectId, periodFrom, periodTo])
   @@map("ai_insights")
+}
+
+/// AI part of the Executive summary for one period and filter: key messages, what happened,
+/// what to do and the action plan (owner = division). Numbers on the page are computed live.
+model ExecutiveBrief {
+  id          Int      @id @default(autoincrement())
+  projectId   Int
+  periodFrom  DateTime @db.Date // WIB, inclusive
+  periodTo    DateTime @db.Date // WIB, inclusive
+  filter      Json
+  content     Json // { keyMessages, whatHappened, whatToDo, actions }
+  model       String?  @db.VarChar(100)
+  createdById Int?
+  createdAt   DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, periodFrom, periodTo])
+  @@map("executive_briefs")
 }
 
 /// Topic category an admin defines per project. A mention belongs to it when it carries one of the

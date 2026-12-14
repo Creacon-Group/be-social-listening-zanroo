@@ -38,6 +38,11 @@ export const PERMISSION_CATALOG = [
     group: 'Actions',
     label: 'Manage AI visibility prompts & runs',
   },
+  {
+    key: 'locations.tag',
+    group: 'Actions',
+    label: 'Set the area of a mention',
+  },
   { key: 'reports.email', group: 'Actions', label: 'Send reports by email' },
   { key: 'data.upload', group: 'Actions', label: 'Upload data' },
   {
@@ -68,6 +73,7 @@ export const ROLE_PRESETS: Record<'ANALYST' | 'VIEWER', Permission[]> = {
     ...VIEW,
     'insights.generate',
     'accounts.tag',
+    'locations.tag',
     'geo.manage',
     'reports.email',
     'data.upload',

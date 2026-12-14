@@ -12,11 +12,15 @@ import {
 } from 'class-validator';
 import { PrismaService } from '../../database/prisma.service.js';
 import { Channel, SentimentLabel } from '../../generated/prisma/enums.js';
+import { type AreaGroups, areaGroupsOf, codesOf } from '../locations/areas.js';
 
 export type DateRangePreset =
   'today' | '7d' | '30d' | '90d' | '365d' | 'custom';
 export type Voice = 'owned' | 'earned';
 export type PaidFilter = 'paid' | 'organic';
+/** regular = public sources; group = posts in (private) Facebook groups Zanroo monitors. */
+export type SourceFilter = 'regular' | 'group';
+export type LocationFilter = 'known' | 'unknown';
 
 const csv = ({ value }: { value: unknown }) =>
   typeof value === 'string'
@@ -82,6 +86,30 @@ export class MentionFilterDto {
   @IsOptional()
   @IsIn(['paid', 'organic'])
   paid?: PaidFilter;
+
+  /** regular = public posts; group = posts in (private) Facebook groups. */
+  @IsOptional()
+  @IsIn(['regular', 'group'])
+  source?: SourceFilter;
+
+  /** Province names, e.g. "Jawa Barat". Any of them matches. */
+  @IsOptional()
+  @Transform(csv)
+  @IsString({ each: true })
+  @MaxLength(60, { each: true })
+  provinces?: string[];
+
+  /** Area group names (projects.areaGroups or the default grouping). Any of them matches. */
+  @IsOptional()
+  @Transform(csv)
+  @IsString({ each: true })
+  @MaxLength(80, { each: true })
+  areas?: string[];
+
+  /** known = mentions with a province; unknown = without. */
+  @IsOptional()
+  @IsIn(['known', 'unknown'])
+  location?: LocationFilter;
 }
 
 export interface ResolvedFilter {
@@ -96,6 +124,10 @@ export interface ResolvedFilter {
   voice?: Voice;
   keywords?: string[];
   paid?: PaidFilter;
+  source?: SourceFilter;
+  /** Province codes from the provinces and areas filters; an empty list matches nothing. */
+  provinceCodes?: string[];
+  location?: LocationFilter;
   /** Project setting: whether neutral mentions are in the Net Sentiment base. */
   nssIncludeNeutral: boolean;
 }
@@ -120,9 +152,9 @@ export class FilterResolver {
     number,
     { at: number; value: Promise<Date | null> }
   >();
-  private readonly nssCache = new Map<
+  private readonly settingsCache = new Map<
     number,
-    { at: number; value: Promise<boolean> }
+    { at: number; value: Promise<ProjectFilterSettings> }
   >();
 
   private cached<T>(
@@ -141,7 +173,7 @@ export class FilterResolver {
   /** Drop cached lookups for a project, e.g. after its settings change. */
   invalidate(projectId: number) {
     this.asOfCache.delete(projectId);
-    this.nssCache.delete(projectId);
+    this.settingsCache.delete(projectId);
   }
 
   /** Latest mention date in the project: the anchor for Today / 7 / 30 day presets (data arrives in monthly batches). */
@@ -155,13 +187,17 @@ export class FilterResolver {
     });
   }
 
-  private nssIncludeNeutral(projectId: number): Promise<boolean> {
-    return this.cached(this.nssCache, projectId, async () => {
+  /** Project settings the filter needs: Net Sentiment base and area groups. */
+  settings(projectId: number): Promise<ProjectFilterSettings> {
+    return this.cached(this.settingsCache, projectId, async () => {
       const project = await this.prisma.project.findUnique({
         where: { id: projectId },
-        select: { nssIncludeNeutral: true },
+        select: { nssIncludeNeutral: true, areaGroups: true },
       });
-      return project?.nssIncludeNeutral ?? true;
+      return {
+        nssIncludeNeutral: project?.nssIncludeNeutral ?? true,
+        areaGroups: areaGroupsOf(project?.areaGroups),
+      };
     });
   }
 
@@ -169,7 +205,7 @@ export class FilterResolver {
     projectId: number,
     dto: MentionFilterDto,
   ): Promise<ResolvedFilter> {
-    const nss = this.nssIncludeNeutral(projectId); // in parallel with the date lookup
+    const settings = this.settings(projectId); // in parallel with the date lookup
     let from: Date;
     let to: Date;
     if (dto.range === 'custom' && dto.from && dto.to) {
@@ -192,7 +228,7 @@ export class FilterResolver {
       from = addDays(to, -days);
     }
     const nonEmpty = <T>(a?: T[]) => (a?.length ? a : undefined);
-    const nssIncludeNeutral = await nss;
+    const { nssIncludeNeutral, areaGroups } = await settings;
     return {
       projectId,
       from,
@@ -205,9 +241,26 @@ export class FilterResolver {
       voice: dto.voice,
       keywords: nonEmpty(dto.keywords),
       paid: dto.paid,
+      source: dto.source,
+      provinceCodes: provinceCodesOf(dto, areaGroups),
+      location: dto.location,
       nssIncludeNeutral,
     };
   }
+}
+
+export interface ProjectFilterSettings {
+  nssIncludeNeutral: boolean;
+  areaGroups: AreaGroups;
+}
+
+/** Province codes for the provinces + areas filters (union), or undefined when neither is set. */
+function provinceCodesOf(dto: MentionFilterDto, groups: AreaGroups) {
+  if (!dto.provinces?.length && !dto.areas?.length) return undefined;
+  const names = new Set(dto.provinces ?? []);
+  for (const a of dto.areas ?? [])
+    for (const p of groups[a] ?? []) names.add(p);
+  return [...new Set([...names].flatMap(codesOf))];
 }
 
 /** Period as shown to users: WIB dates, `to` inclusive. */

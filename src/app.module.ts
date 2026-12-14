@@ -22,6 +22,8 @@ import { InsightsModule } from './modules/insights/insights.module.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
 import { GeoModule } from './modules/geo/geo.module.js';
 import { AdminModule } from './modules/admin/admin.module.js';
+import { LocationsModule } from './modules/locations/locations.module.js';
+import { ExecutiveModule } from './modules/executive/executive.module.js';
 
 @Controller('health')
 class HealthController {
@@ -52,6 +54,8 @@ class HealthController {
     ReportsModule,
     GeoModule,
     AdminModule,
+    LocationsModule,
+    ExecutiveModule,
     ProjectsModule,
   ],
   controllers: [HealthController, AuthController],
