@@ -1,7 +1,13 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service.js';
 import type { BatchConfig } from './geo.service.js';
-import { groupKpis, type ResponseRow, topDomains } from './geo-metrics.js';
+import {
+  type BrandKpi,
+  brandKpis,
+  groupKpis,
+  type ResponseRow,
+  topDomains,
+} from './geo-metrics.js';
 
 const monthWib = (d: Date) =>
   new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 7);
@@ -70,6 +76,109 @@ export class GeoAnalyticsService {
         })));
     if (batchId && !b) throw new NotFoundException('Batch not found');
     return b;
+  }
+
+  /**
+   * Delta ranking of brands in AI answers: the latest monthly run against the monthly run `months`
+   * earlier (or the closest earlier one), per model x mode. Brands rank by recommendation rate, then
+   * mention rate (ties share a rank). Runs with different prompts or models are flagged.
+   */
+  async ranking(projectId: number, months: number) {
+    const latest = await this.prisma.geoBatch.findFirst({
+      where: { projectId, kind: 'monthly' },
+      orderBy: { period: 'desc' },
+    });
+    if (!latest?.period)
+      return {
+        months,
+        current: null,
+        previous: null,
+        comparable: false,
+        groups: [],
+      };
+    const [y, m] = latest.period.split('-').map(Number);
+    const t = y * 12 + (m - 1) - months;
+    const target = `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+    const prev = await this.prisma.geoBatch.findFirst({
+      where: { projectId, kind: 'monthly', period: { lte: target } },
+      orderBy: { period: 'desc' },
+    });
+    const config = latest.config as unknown as BatchConfig;
+    const rows = this.toRows(await this.rows(latest.id), config);
+    const pconfig = prev ? (prev.config as unknown as BatchConfig) : null;
+    const prows =
+      prev && pconfig ? this.toRows(await this.rows(prev.id), pconfig) : [];
+    const same = (a: unknown[], b: unknown[]) =>
+      JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+    const comparable =
+      !!pconfig && same(pconfig.promptVersionIds, config.promptVersionIds);
+
+    const ranked = (list: BrandKpi[]) => {
+      const score = (b: BrandKpi) => [
+        b.recommendationRate ?? 0,
+        b.mentionRate ?? 0,
+      ];
+      const sorted = [...list].sort((a, b) => {
+        const [ra, ma] = score(a);
+        const [rb, mb] = score(b);
+        return rb - ra || mb - ma;
+      });
+      const out = new Map<string, number>();
+      sorted.forEach((b, i) => {
+        const p = sorted[i - 1];
+        const tie = p && score(p).join() === score(b).join();
+        out.set(key(b), tie ? out.get(key(p))! : i + 1);
+      });
+      return out;
+    };
+    const key = (b: BrandKpi) => (b.isTarget ? 'target' : `b${b.brandId}`);
+
+    const groups = config.combos.map((c) => {
+      const now = brandKpis(
+        rows.filter((r) => r.model === c.model && r.mode === c.mode),
+      );
+      const before = brandKpis(
+        prows.filter((r) => r.model === c.model && r.mode === c.mode),
+      );
+      const rNow = ranked(now);
+      const rBefore = ranked(before);
+      const beforeOf = new Map(before.map((b) => [key(b), b]));
+      return {
+        model: c.model,
+        mode: c.mode,
+        responses: rows.filter((r) => r.model === c.model && r.mode === c.mode)
+          .length,
+        previousResponses: prows.filter(
+          (r) => r.model === c.model && r.mode === c.mode,
+        ).length,
+        brands: now
+          .map((b) => {
+            const p = beforeOf.get(key(b));
+            const rank = rNow.get(key(b))!;
+            const rankPrev = p ? rBefore.get(key(b))! : null;
+            return {
+              name: b.name,
+              isTarget: b.isTarget,
+              rank,
+              rankPrev,
+              deltaRank: rankPrev === null ? null : rankPrev - rank,
+              recommendationRate: b.recommendationRate,
+              recommendationRatePrev: p?.recommendationRate ?? null,
+              mentionRate: b.mentionRate,
+              mentionRatePrev: p?.mentionRate ?? null,
+              sov: b.sov,
+            };
+          })
+          .sort((a, b) => a.rank - b.rank),
+      };
+    });
+    return {
+      months,
+      current: latest.period,
+      previous: prev?.period ?? null,
+      comparable,
+      groups,
+    };
   }
 
   /**

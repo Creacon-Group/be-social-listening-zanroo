@@ -111,9 +111,6 @@ model Project {
   /// Zanroo keywords (lowercased) marked "not a brand": hidden from the unmapped list and upload warnings.
   ignoredKeywords Json?
 
-  /// Area groups: { "<area name>": ["<province name>", ...] }. null = the built-in dummy grouping (src/modules/locations/areas.ts).
-  areaGroups Json?
-
   members      ProjectMember[]
   brands       Brand[]
   mentions     Mention[]
@@ -203,6 +200,9 @@ model Mention {
   gender         String? @db.VarChar(50)
   province       String? @db.VarChar(50) // province code, e.g. ID.JK: HASC from Zanroo, else found in the text, or set by hand
   city           String? @db.VarChar(80) // city / regency found in the text or set by hand
+  /// Client area master (src/modules/locations/tri-areas.ts): region and area. Circle follows from region.
+  region         String? @db.VarChar(40)
+  area           String? @db.VarChar(60)
   /// Where province/city came from: hasc (Zanroo) | text (found in the post) | manual (set by an analyst). null = unknown.
   locationSource String? @db.VarChar(10)
   /// Posted in a (private) Facebook group that Zanroo monitors (channel facebook_group).
@@ -231,6 +231,7 @@ model Mention {
   @@index([projectId, publishedAt, channel, sentimentLabel, isOwned, isPaid, engagements, reach, views], map: "mentions_agg_idx")
   @@index([projectId, authorHandle], map: "mentions_author_idx")
   @@index([projectId, province, publishedAt], map: "mentions_province_idx")
+  @@index([projectId, region, publishedAt], map: "mentions_region_idx")
   @@map("mentions")
 }
 

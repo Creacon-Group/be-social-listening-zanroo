@@ -1,5 +1,6 @@
 import { Prisma } from '../../generated/prisma/client.js';
 import type { ResolvedFilter } from './mention-filter.js';
+import { regionOfProvinceCode } from '../locations/areas.js';
 
 /** Zanroo tag on posts from a brand's own accounts. */
 export const BRAND_VOICE_TAG = 'Brand Voice';
@@ -34,18 +35,29 @@ const jsonText = (path: string, max: number) =>
   Prisma.sql`LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.extra, ${path})), ${max})`;
 
 const hascProvince = Prisma.sql`NULLIF(LEFT(SUBSTRING_INDEX(JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.hasc')), '.', 2), 50), '')`;
-const textProvince = Prisma.sql`NULLIF(LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.loc.province')), 50), '')`;
-const textCity = Prisma.sql`NULLIF(LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.loc.city')), 80), 'null')`;
+const loc = (key: string, max: number) =>
+  Prisma.sql`NULLIF(NULLIF(LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.extra, ${`$.loc.${key}`})), ${max}), 'null'), '')`;
+const textProvince = loc('province', 50);
+/** The text location is used only when it agrees with Zanroo's HASC province (or there is none). */
+const textAgrees = Prisma.sql`(${hascProvince} IS NULL OR ${hascProvince} = COALESCE(${textProvince}, ''))`;
+const regionOfCode = (code: Prisma.Sql) =>
+  Prisma.sql`CASE ${code} ${Prisma.join(
+    regionOfProvinceCode().map(([c, r]) => Prisma.sql`WHEN ${c} THEN ${r}`),
+    ' ',
+  )} ELSE NULL END`;
 
 /**
- * Location columns: Zanroo's HASC first, else the place found in the post text (extra.loc).
- * A location an analyst set by hand (locationSource = 'manual') is kept. MySQL applies SET
- * assignments left to right, so locationSource is written last and the CASEs read the old value.
+ * Location columns: Zanroo's HASC province first, else the place found in the post text
+ * (extra.loc: province, city and the client's region / area). A location an analyst set by hand
+ * (locationSource = 'manual') is kept. MySQL applies SET assignments left to right, so
+ * locationSource is written last and the CASEs read its old value.
  */
 export const locationSet =
   () => Prisma.sql`m.province = CASE WHEN m.locationSource = 'manual' THEN m.province ELSE COALESCE(${hascProvince}, ${textProvince}) END,
-  m.city = CASE WHEN m.locationSource = 'manual' THEN m.city WHEN ${hascProvince} IS NOT NULL AND ${hascProvince} <> COALESCE(${textProvince}, '') THEN NULL ELSE ${textCity} END,
-  m.locationSource = CASE WHEN m.locationSource = 'manual' THEN 'manual' WHEN ${hascProvince} IS NOT NULL THEN 'hasc' WHEN ${textProvince} IS NOT NULL THEN 'text' ELSE NULL END`;
+  m.city = CASE WHEN m.locationSource = 'manual' THEN m.city WHEN ${textAgrees} THEN ${loc('city', 80)} ELSE NULL END,
+  m.region = CASE WHEN m.locationSource = 'manual' THEN m.region WHEN ${textAgrees} THEN COALESCE(${loc('region', 40)}, ${regionOfCode(hascProvince)}) ELSE ${regionOfCode(hascProvince)} END,
+  m.area = CASE WHEN m.locationSource = 'manual' THEN m.area WHEN ${textAgrees} THEN ${loc('area', 60)} ELSE NULL END,
+  m.locationSource = CASE WHEN m.locationSource = 'manual' THEN 'manual' WHEN ${hascProvince} IS NOT NULL THEN 'hasc' WHEN ${textProvince} IS NOT NULL OR ${loc('region', 40)} IS NOT NULL THEN 'text' ELSE NULL END`;
 
 /** Owned / paid columns, recomputed when an analyst re-tags an account. */
 export const ownedPaidSet = () =>
@@ -119,8 +131,22 @@ export function mentionSqlWhere(f: ResolvedFilter): Prisma.Sql {
         ? Prisma.sql`m.province IN (${Prisma.join(f.provinceCodes)})`
         : Prisma.sql`1 = 0`,
     );
-  if (f.location === 'known') p.push(Prisma.sql`m.province IS NOT NULL`);
-  if (f.location === 'unknown') p.push(Prisma.sql`m.province IS NULL`);
+  if (f.regions)
+    p.push(
+      f.regions.length
+        ? Prisma.sql`m.region IN (${Prisma.join(f.regions)})`
+        : Prisma.sql`1 = 0`,
+    );
+  if (f.areas) p.push(Prisma.sql`m.area IN (${Prisma.join(f.areas)})`);
+  if (f.cities) p.push(Prisma.sql`m.city IN (${Prisma.join(f.cities)})`);
+  if (f.groups)
+    p.push(
+      Prisma.sql`m.isGroup = 1 AND JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.where')) IN (${Prisma.join(f.groups)})`,
+    );
+  if (f.location === 'known')
+    p.push(Prisma.sql`(m.province IS NOT NULL OR m.region IS NOT NULL)`);
+  if (f.location === 'unknown')
+    p.push(Prisma.sql`m.province IS NULL AND m.region IS NULL`);
   if (f.keywords)
     p.push(
       Prisma.sql`(${Prisma.join(

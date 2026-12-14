@@ -28,8 +28,14 @@ export class AnalyticsController {
     private readonly rankings: RankingService,
   ) {}
 
+  /** Private Facebook groups with their mention counts, for the group filter. */
+  @Get('groups')
+  groups(@Param('projectId', ParseIntPipe) projectId: number) {
+    return this.rankings.groups(projectId);
+  }
+
   /**
-   * Delta ranking: ?dimension=topic|brand|province|area|channel|keyword|group
+   * Delta ranking: ?dimension=topic|brand|circle|region|area|city|province|channel|keyword|group
    * &compare=wow|mom|yoy&min=3. Windows end on the filter's last day.
    */
   @Get('ranking')

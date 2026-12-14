@@ -52,7 +52,9 @@ export const locOf = (m: {
   content?: string | null;
 }) => {
   const p = detectPlace([m.title, m.content].filter(Boolean).join(' \n '));
-  return p ? { province: p.province, city: p.city } : undefined;
+  return p
+    ? { province: p.province, city: p.city, region: p.region, area: p.area }
+    : undefined;
 };
 
 /** The raw Zanroo keywords are kept on the row: keyword and campaign breakdowns read them. */

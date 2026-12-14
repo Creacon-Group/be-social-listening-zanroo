@@ -281,7 +281,12 @@ export class GeoController {
 
   /** Compact AI visibility for the dashboard: latest monthly run not after `to` (YYYY-MM-DD). */
   @Get('summary')
-  @RequirePermission('overview.view', 'insights.view', 'competitors.view', 'geo.view')
+  @RequirePermission(
+    'overview.view',
+    'insights.view',
+    'competitors.view',
+    'geo.view',
+  )
   summary(
     @Param('projectId', ParseIntPipe) projectId: number,
     @Query('to') to?: string,
@@ -290,6 +295,16 @@ export class GeoController {
       projectId,
       to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : undefined,
     );
+  }
+
+  /** Brand rank change in AI answers: ?months=1 (month on month) or 3. */
+  @Get('ranking')
+  @RequirePermission('geo.view')
+  ranking(
+    @Param('projectId', ParseIntPipe) projectId: number,
+    @Query('months') months?: string,
+  ) {
+    return this.analytics.ranking(projectId, months === '3' ? 3 : 1);
   }
 
   @Get('overview')

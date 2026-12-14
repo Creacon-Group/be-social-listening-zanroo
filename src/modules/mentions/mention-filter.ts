@@ -12,7 +12,7 @@ import {
 } from 'class-validator';
 import { PrismaService } from '../../database/prisma.service.js';
 import { Channel, SentimentLabel } from '../../generated/prisma/enums.js';
-import { type AreaGroups, areaGroupsOf, codesOf } from '../locations/areas.js';
+import { CIRCLE_OF_REGION, codesOf } from '../locations/areas.js';
 
 export type DateRangePreset =
   'today' | '7d' | '30d' | '90d' | '365d' | 'custom';
@@ -99,12 +99,37 @@ export class MentionFilterDto {
   @MaxLength(60, { each: true })
   provinces?: string[];
 
-  /** Area group names (projects.areaGroups or the default grouping). Any of them matches. */
+  /** Client area master: circles, regions and areas (names). Any of them matches. */
+  @IsOptional()
+  @Transform(csv)
+  @IsString({ each: true })
+  @MaxLength(60, { each: true })
+  circles?: string[];
+
+  @IsOptional()
+  @Transform(csv)
+  @IsString({ each: true })
+  @MaxLength(60, { each: true })
+  regions?: string[];
+
   @IsOptional()
   @Transform(csv)
   @IsString({ each: true })
   @MaxLength(80, { each: true })
   areas?: string[];
+
+  @IsOptional()
+  @Transform(csv)
+  @IsString({ each: true })
+  @MaxLength(80, { each: true })
+  cities?: string[];
+
+  /** Private groups (the "Where" of posts in Facebook groups). Any of them matches. */
+  @IsOptional()
+  @Transform(csv)
+  @IsString({ each: true })
+  @MaxLength(200, { each: true })
+  groups?: string[];
 
   /** known = mentions with a province; unknown = without. */
   @IsOptional()
@@ -125,8 +150,13 @@ export interface ResolvedFilter {
   keywords?: string[];
   paid?: PaidFilter;
   source?: SourceFilter;
-  /** Province codes from the provinces and areas filters; an empty list matches nothing. */
+  /** Province codes from the provinces filter. */
   provinceCodes?: string[];
+  /** Regions from the circles and regions filters; an empty list matches nothing. */
+  regions?: string[];
+  areas?: string[];
+  cities?: string[];
+  groups?: string[];
   location?: LocationFilter;
   /** Project setting: whether neutral mentions are in the Net Sentiment base. */
   nssIncludeNeutral: boolean;
@@ -192,12 +222,9 @@ export class FilterResolver {
     return this.cached(this.settingsCache, projectId, async () => {
       const project = await this.prisma.project.findUnique({
         where: { id: projectId },
-        select: { nssIncludeNeutral: true, areaGroups: true },
+        select: { nssIncludeNeutral: true },
       });
-      return {
-        nssIncludeNeutral: project?.nssIncludeNeutral ?? true,
-        areaGroups: areaGroupsOf(project?.areaGroups),
-      };
+      return { nssIncludeNeutral: project?.nssIncludeNeutral ?? true };
     });
   }
 
@@ -228,7 +255,7 @@ export class FilterResolver {
       from = addDays(to, -days);
     }
     const nonEmpty = <T>(a?: T[]) => (a?.length ? a : undefined);
-    const { nssIncludeNeutral, areaGroups } = await settings;
+    const { nssIncludeNeutral } = await settings;
     return {
       projectId,
       from,
@@ -242,7 +269,13 @@ export class FilterResolver {
       keywords: nonEmpty(dto.keywords),
       paid: dto.paid,
       source: dto.source,
-      provinceCodes: provinceCodesOf(dto, areaGroups),
+      provinceCodes: dto.provinces?.length
+        ? [...new Set(dto.provinces.flatMap(codesOf))]
+        : undefined,
+      regions: regionsOf(dto),
+      areas: nonEmpty(dto.areas),
+      cities: nonEmpty(dto.cities),
+      groups: nonEmpty(dto.groups),
       location: dto.location,
       nssIncludeNeutral,
     };
@@ -251,16 +284,15 @@ export class FilterResolver {
 
 export interface ProjectFilterSettings {
   nssIncludeNeutral: boolean;
-  areaGroups: AreaGroups;
 }
 
-/** Province codes for the provinces + areas filters (union), or undefined when neither is set. */
-function provinceCodesOf(dto: MentionFilterDto, groups: AreaGroups) {
-  if (!dto.provinces?.length && !dto.areas?.length) return undefined;
-  const names = new Set(dto.provinces ?? []);
-  for (const a of dto.areas ?? [])
-    for (const p of groups[a] ?? []) names.add(p);
-  return [...new Set([...names].flatMap(codesOf))];
+/** Regions for the circles + regions filters (union), or undefined when neither is set. */
+function regionsOf(dto: MentionFilterDto) {
+  if (!dto.circles?.length && !dto.regions?.length) return undefined;
+  const out = new Set(dto.regions ?? []);
+  for (const [region, circle] of CIRCLE_OF_REGION)
+    if (dto.circles?.includes(circle)) out.add(region);
+  return [...out];
 }
 
 /** Period as shown to users: WIB dates, `to` inclusive. */

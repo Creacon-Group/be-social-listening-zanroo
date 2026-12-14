@@ -9,41 +9,30 @@ import {
   ParseIntPipe,
   Patch,
   Post,
-  Put,
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import {
-  IsInt,
-  IsObject,
-  IsOptional,
-  IsString,
-  MaxLength,
-  Min,
-  ValidateIf,
-} from 'class-validator';
+import { IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { MentionFilterDto } from '../mentions/mention-filter.js';
-import type { AreaGroups } from './areas.js';
 import { LocationsService } from './locations.service.js';
 
 class MentionLocationDto {
-  /** Province name, or null to go back to the automatic location. */
-  @ValidateIf((o: MentionLocationDto) => o.province !== null)
+  /** Area from the client's area master. Area and province both empty = back to automatic. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  area?: string | null;
+
+  /** Province name, for a post outside the area master or when the area spans provinces. */
+  @IsOptional()
   @IsString()
   @MaxLength(60)
-  province!: string | null;
+  province?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(80)
   city?: string | null;
-}
-
-class AreaGroupsDto {
-  /** { area: [province names] }, or null for the default grouping. */
-  @ValidateIf((o: AreaGroupsDto) => o.groups !== null)
-  @IsObject()
-  groups!: AreaGroups | null;
 }
 
 class DetectDto {
@@ -59,8 +48,8 @@ export class LocationsController {
   constructor(private readonly locations: LocationsService) {}
 
   @Get('locations/options')
-  options(@Param('projectId', ParseIntPipe) projectId: number) {
-    return this.locations.options(projectId);
+  options() {
+    return this.locations.options();
   }
 
   /** Area deep dive: areas, provinces, cities, with the dashboard filter. */
@@ -71,15 +60,6 @@ export class LocationsController {
     @Query() filter: MentionFilterDto,
   ) {
     return this.locations.areas(projectId, filter);
-  }
-
-  @Put('locations/area-groups')
-  @RequirePermission('settings.manage')
-  setAreaGroups(
-    @Param('projectId', ParseIntPipe) projectId: number,
-    @Body() dto: AreaGroupsDto,
-  ) {
-    return this.locations.setAreaGroups(projectId, dto.groups);
   }
 
   /** Find places in the text of existing mentions; call again with nextId until done. */

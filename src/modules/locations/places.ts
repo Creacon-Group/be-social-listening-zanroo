@@ -1,3 +1,6 @@
+import { PROVINCE_REGION } from './province-region.js';
+import { TRI_ALIASES, TRI_AREAS } from './tri-areas.js';
+
 /**
  * Indonesian provinces and the cities / regencies people name in posts, for finding a post's area
  * in its text when Zanroo sends no location (HASC). Province codes follow the HASC codes in
@@ -47,6 +50,8 @@ export const PROVINCE_CODE: Record<string, string> = {
 };
 
 export const PROVINCE_NAMES = Object.keys(PROVINCE_CODE);
+
+const AREA_OF = new Map(TRI_AREAS.map((a) => [a.area, a]));
 
 /** Other ways people write a province (no city). */
 const PROVINCE_ALIASES: Record<string, string[]> = {
@@ -454,9 +459,12 @@ const PLACE_WORDS = [
 ];
 
 export interface Place {
-  province: string; // code, e.g. ID.JK
-  provinceName: string;
+  province: string | null; // code, e.g. ID.JK
+  provinceName: string | null;
   city: string | null;
+  /** Client (Tri) area master: area when known, region when the name belongs to one region. */
+  region: string | null;
+  area: string | null;
 }
 
 interface Entry {
@@ -481,10 +489,37 @@ function entry(
     : `(?:^|[^${L}])`;
   return {
     re: new RegExp(`${before}${pattern(name)}(?![${L}])`, 'iu'),
-    place: { province: PROVINCE_CODE[provinceName], provinceName, city },
+    place: {
+      province: PROVINCE_CODE[provinceName],
+      provinceName,
+      city,
+      region: null,
+      area: null,
+    },
     len: name.length,
   };
 }
+
+/** Area master place names (area and MC names), most specific first. */
+const TRI_ENTRIES: Entry[] = TRI_ALIASES.map((t) => {
+  const a = t.area ? AREA_OF.get(t.area) : undefined;
+  const e = entry(a?.province ?? 'DKI Jakarta', null, t.alias);
+  e.place = {
+    province: a?.province ? PROVINCE_CODE[a.province] : null,
+    provinceName: a?.province ?? null,
+    city: null,
+    region: a?.region ?? t.region ?? null,
+    area: t.area ?? null,
+  };
+  return e;
+}).sort(
+  (a, b) => Number(!!b.place.area) - Number(!!a.place.area) || b.len - a.len,
+);
+
+/** City display name (lowercased) -> the area master entry with that exact name, if any. */
+const TRI_BY_NAME = new Map(
+  TRI_ALIASES.map((t) => [t.alias.replace(/^\?/, ''), t] as const),
+);
 
 /** Cities before provinces, longer names first: "bandar lampung" wins over "lampung", "papua barat" over "papua". */
 const ENTRIES: Entry[] = [
@@ -509,6 +544,47 @@ const ENTRIES: Entry[] = [
 export function detectPlace(text: string | null | undefined): Place | null {
   if (!text) return null;
   const t = text.slice(0, 4000);
+  const base = detectCity(t);
+  const tri = firstMatch(TRI_ENTRIES, t);
+  // The area master names districts too (Cibitung, Serpong, Kelapa Gading), so it can be more precise.
+  let region = tri?.region ?? null;
+  let area = tri?.area ?? null;
+  if (!area && base?.city) {
+    const byCity = TRI_BY_NAME.get(base.city.toLowerCase());
+    if (byCity) {
+      area = byCity.area ?? null;
+      region =
+        (byCity.area ? AREA_OF.get(byCity.area)?.region : byCity.region) ??
+        region;
+    }
+  }
+  const provinceName = base?.provinceName ?? tri?.provinceName ?? null;
+  if (!region && provinceName) region = PROVINCE_REGION[provinceName] ?? null;
+  if (!base && !tri) return null;
+  return {
+    province: base?.province ?? tri?.province ?? null,
+    provinceName,
+    city: base?.city ?? null,
+    region,
+    area,
+  };
+}
+
+/** Earliest match among entries (entries are sorted most specific first; ties go to the first). */
+function firstMatch(entries: Entry[], t: string): Place | null {
+  let best: { place: Place; at: number } | null = null;
+  for (const e of entries) {
+    const m = e.re.exec(t);
+    if (!m) continue;
+    if (!best) best = { place: e.place, at: m.index };
+    else if (!!e.place.area === !!best.place.area && m.index < best.at)
+      best = { place: e.place, at: m.index };
+  }
+  return best?.place ?? null;
+}
+
+/** Province + city from the province / city list. */
+function detectCity(t: string): Place | null {
   let best: { place: Place; at: number } | null = null;
   for (const e of ENTRIES) {
     const m = e.re.exec(t);

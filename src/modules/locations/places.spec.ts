@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { codesOf, areaGroupsOf, DEFAULT_AREA_GROUPS } from './areas.js';
+import { codesOf, PROVINCE_REGION, REGIONS } from './areas.js';
+import { TRI_AREAS } from './tri-areas.js';
 import { detectPlace } from './places.js';
 
 const at = (t: string | null) => {
@@ -49,19 +50,34 @@ describe('area groups', () => {
     expect(codesOf('Jawa Barat').sort()).toEqual(['ID.JB', 'ID.JR']);
   });
 
-  it('cleans stored groups and falls back to the default', () => {
-    expect(areaGroupsOf(null)).toBe(DEFAULT_AREA_GROUPS);
-    expect(
-      areaGroupsOf({ A: ['Bali', 'Nowhere'], B: ['Bali', 'Aceh'] }),
-    ).toEqual({
-      A: ['Bali'],
-      B: ['Aceh'],
-    });
+  it('places every province in a region of the area master, except Jawa Barat', () => {
+    for (const [p, r] of Object.entries(PROVINCE_REGION))
+      if (p !== 'Jawa Barat') expect(REGIONS).toContain(r);
   });
 
-  it('puts every province in exactly one default area', () => {
-    const all = Object.values(DEFAULT_AREA_GROUPS).flat();
-    expect(new Set(all).size).toBe(all.length);
-    expect(all).toHaveLength(38);
+  it('loads the 734 MCs of the area master', () => {
+    expect(TRI_AREAS.flatMap((a) => a.mcs)).toHaveLength(734);
+  });
+});
+
+describe('detectPlace with the area master', () => {
+  const tri = (t: string) => {
+    const p = detectPlace(t);
+    return p && `${p.region ?? '-'}/${p.area ?? '-'}`;
+  };
+  it('finds the area from a district name', () => {
+    expect(tri('sinyal di cibitung parah')).toBe('INNER JAKARTA/KAB BEKASI');
+    expect(tri('aku di serpong kenceng')).toBe(
+      'OUTER JAKARTA/KOTA TANGERANG SELATAN',
+    );
+    expect(tri('area tasikmalaya gangguan')).toBe('WEST JAVA/TASIKMALAYA');
+  });
+  it('keeps the region when the city spans areas', () => {
+    expect(tri('bekasi lemot')).toBe('INNER JAKARTA/-');
+    expect(tri('bandung hujan sinyal ilang')).toBe('WEST JAVA/-');
+  });
+  it('falls back to the region of the province', () => {
+    expect(tri('di jatim dapet banyak')).toBe('EAST JAVA/-');
+    expect(tri('wilayah jabar aja')).toBe('-/-');
   });
 });

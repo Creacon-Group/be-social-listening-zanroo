@@ -20,14 +20,18 @@ import {
 } from '../mentions/mention-sql.js';
 import { locOf } from '../mentions/mention.repository.js';
 import {
-  type AreaGroups,
-  areaGroupsOf,
-  areaOfProvince,
-  DEFAULT_AREA_GROUPS,
-  OTHER_AREA,
+  AREA_BY_NAME,
+  CIRCLE_OF_REGION,
+  CIRCLES,
   provinceName,
+  REGIONS,
+  UNPLACED,
 } from './areas.js';
 import { citiesByProvince, PROVINCE_CODE, PROVINCE_NAMES } from './places.js';
+import { PROVINCE_REGION } from './province-region.js';
+import { TRI_AREAS } from './tri-areas.js';
+
+type Level = 'circle' | 'region' | 'area' | 'city';
 
 const num = (v: unknown) => Number(v ?? 0);
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -58,37 +62,32 @@ export class LocationsService {
     private readonly filters: FilterResolver,
   ) {}
 
-  /** Provinces, cities and area groups for pickers and the area settings. */
-  async options(projectId: number) {
-    const project = await this.prisma.project.findUnique({
-      where: { id: projectId },
-      select: { areaGroups: true },
-    });
-    if (!project) throw new NotFoundException('Project not found');
+  /** The client's area master and cities, for pickers. */
+  options() {
     return {
       provinces: PROVINCE_NAMES,
       cities: citiesByProvince(),
-      areaGroups: areaGroupsOf(project.areaGroups),
-      isDefault: !project.areaGroups,
-      defaultAreaGroups: DEFAULT_AREA_GROUPS,
+      circles: CIRCLES,
+      regions: REGIONS.map((r) => ({
+        name: r,
+        circle: CIRCLE_OF_REGION.get(r)!,
+      })),
+      areas: TRI_AREAS.map((a) => ({
+        name: a.area,
+        region: a.region,
+        circle: a.circle,
+        province: a.province,
+        mcs: a.mcs.length,
+      })),
     };
   }
 
-  /** Replace the area groups (null = back to the default grouping). */
-  async setAreaGroups(projectId: number, groups: AreaGroups | null) {
-    const clean = groups ? areaGroupsOf(groups) : null;
-    await this.prisma.project.update({
-      where: { id: projectId },
-      data: { areaGroups: clean ?? Prisma.DbNull },
-    });
-    this.filters.invalidate(projectId);
-    return this.options(projectId);
-  }
-
-  /** Area / province / city breakdown for the filter, with change against the previous period. */
+  /**
+   * Area deep dive with the client's area master: circle > region > area > city, each with volume,
+   * sentiment, change against the previous period and share of voice per brand.
+   */
   async areas(projectId: number, dto: MentionFilterDto) {
     const f = await this.filters.resolve(projectId, dto);
-    const { areaGroups } = await this.filters.settings(projectId);
     const span = f.to.getTime() - f.from.getTime();
     const prev: ResolvedFilter = {
       ...f,
@@ -97,197 +96,182 @@ export class LocationsService {
     };
     const where = (x: ResolvedFilter) =>
       Prisma.sql`${mentionSqlWhere(x)} ${brandExistsSql(x)}`;
+    type Loc = {
+      region: string | null;
+      area: string | null;
+      city: string | null;
+      province: string | null;
+    };
 
-    const [byProvince, prevByProvince, sources, cities, topics, brands] =
+    const [rows, prevRows, sources, brandRows, topicRows, brands] =
       await Promise.all([
-        this.prisma.$queryRaw<Row[]>`
-          SELECT m.province AS code, ${COUNTS},
-                 CAST(SUM(m.engagements) AS SIGNED) AS engagements
-          FROM mentions m WHERE ${where(f)}
-          GROUP BY m.province`,
-        this.prisma.$queryRaw<{ code: string | null; total: unknown }[]>`
-          SELECT m.province AS code, COUNT(*) AS total
-          FROM mentions m WHERE ${where(prev)}
-          GROUP BY m.province`,
+        this.prisma.$queryRaw<(Row & Loc)[]>`
+        SELECT m.region, m.area, m.city, m.province, ${COUNTS},
+               CAST(SUM(m.engagements) AS SIGNED) AS engagements
+        FROM mentions m WHERE ${where(f)}
+        GROUP BY m.region, m.area, m.city, m.province`,
+        this.prisma.$queryRaw<(Loc & { total: unknown })[]>`
+        SELECT m.region, m.area, m.city, m.province, COUNT(*) AS total
+        FROM mentions m WHERE ${where(prev)}
+        GROUP BY m.region, m.area, m.city, m.province`,
         this.prisma.$queryRaw<{ source: string | null; total: unknown }[]>`
-          SELECT m.locationSource AS source, COUNT(*) AS total
-          FROM mentions m WHERE ${where(f)}
-          GROUP BY m.locationSource`,
-        this.prisma.$queryRaw<{ code: string; city: string; total: unknown }[]>`
-          SELECT m.province AS code, m.city AS city, COUNT(*) AS total
-          FROM mentions m WHERE ${where(f)} AND m.city IS NOT NULL
-          GROUP BY m.province, m.city`,
-        this.prisma.$queryRaw<{ code: string; name: string; total: unknown }[]>`
-          SELECT m.province AS code, c.name AS name, COUNT(*) AS total
-          FROM mention_categories mc
-          JOIN mentions m ON m.id = mc.mentionId
-          JOIN categories c ON c.id = mc.categoryId
-          WHERE ${where(f)} AND m.province IS NOT NULL
-          GROUP BY m.province, c.name`,
-        this.prisma.$queryRaw<
-          (Row & {
-            code: string;
-            brandId: number;
-            name: string;
-            isOwn: unknown;
-          })[]
-        >`
-          SELECT m.province AS code, b.id AS brandId, b.name AS name, b.isOwn AS isOwn, ${COUNTS}
-          FROM mention_brands mb
-          JOIN mentions m ON m.id = mb.mentionId
-          JOIN brands b ON b.id = mb.brandId
-          WHERE ${mentionSqlWhere(f)} AND m.province IS NOT NULL
-            ${f.brandIds ? Prisma.sql`AND mb.brandId IN (${Prisma.join(f.brandIds)})` : Prisma.empty}
-          GROUP BY m.province, b.id, b.name, b.isOwn`,
+        SELECT m.locationSource AS source, COUNT(*) AS total
+        FROM mentions m WHERE ${where(f)}
+        GROUP BY m.locationSource`,
+        this.prisma.$queryRaw<(Loc & { brandId: number; total: unknown })[]>`
+        SELECT m.region, m.area, m.city, m.province, mb.brandId AS brandId, COUNT(*) AS total
+        FROM mention_brands mb
+        JOIN mentions m ON m.id = mb.mentionId
+        WHERE ${mentionSqlWhere(f)} AND (m.region IS NOT NULL OR m.province IS NOT NULL)
+          ${f.brandIds ? Prisma.sql`AND mb.brandId IN (${Prisma.join(f.brandIds)})` : Prisma.empty}
+        GROUP BY m.region, m.area, m.city, m.province, mb.brandId`,
+        this.prisma.$queryRaw<(Loc & { name: string; total: unknown })[]>`
+        SELECT m.region, m.area, NULL AS city, NULL AS province, c.name AS name, COUNT(*) AS total
+        FROM mention_categories mc
+        JOIN mentions m ON m.id = mc.mentionId
+        JOIN categories c ON c.id = mc.categoryId
+        WHERE ${where(f)} AND m.region IS NOT NULL
+        GROUP BY m.region, m.area, c.name`,
+        this.prisma.brand.findMany({
+          where: { projectId },
+          select: { id: true, name: true, isOwn: true, color: true },
+        }),
       ]);
 
     const mx = (r: CountsRow) => metrics(r, f.nssIncludeNeutral);
-    const total = byProvince.reduce((a, r) => a + num(r.total), 0);
-    const located = byProvince
-      .filter((r) => r.code)
-      .reduce((a, r) => a + num(r.total), 0);
-    const prevTotal = prevByProvince.reduce((a, r) => a + num(r.total), 0);
-
-    // Codes -> province names (Zanroo sends a few older codes for the same province).
-    const nameOf = (code: unknown) =>
-      provinceName(code as string) ?? String(code);
+    // Province known but no region (Jawa Barat without a city): its own bucket.
+    const regionOf = (l: Loc) => l.region ?? (l.province ? UNPLACED : null);
+    const keys = (l: Loc) => {
+      const region = regionOf(l);
+      if (!region) return [];
+      const circle = CIRCLE_OF_REGION.get(region) ?? UNPLACED;
+      const out: [Level, string, string | null][] = [
+        ['circle', circle, null],
+        ['region', region, circle],
+      ];
+      if (l.area) out.push(['area', l.area, region]);
+      if (l.city) out.push(['city', l.city, l.area ?? region]);
+      return out;
+    };
     type Acc = {
+      name: string;
+      parent: string | null;
       total: number;
       positive: number;
       neutral: number;
       negative: number;
       engagements: number;
+      previousTotal: number;
+      brands: Map<number, number>;
+      topics: Map<string, number>;
     };
-    const empty = (): Acc => ({
-      total: 0,
-      positive: 0,
-      neutral: 0,
-      negative: 0,
-      engagements: 0,
-    });
-    const prov = new Map<string, Acc>();
-    for (const r of byProvince) {
-      if (!r.code) continue;
-      const a = prov.get(nameOf(r.code)) ?? empty();
-      a.total += num(r.total);
-      a.positive += num(r.positive);
-      a.neutral += num(r.neutral);
-      a.negative += num(r.negative);
-      a.engagements += num(r.engagements);
-      prov.set(nameOf(r.code), a);
-    }
-    const prevProv = new Map<string, number>();
-    for (const r of prevByProvince)
-      if (r.code)
-        prevProv.set(
-          nameOf(r.code),
-          (prevProv.get(nameOf(r.code)) ?? 0) + num(r.total),
-        );
-
-    const top = <T extends { total: number }>(list: T[], n: number) =>
-      list.sort((a, b) => b.total - a.total).slice(0, n);
-    const citiesOf = (name: string) =>
-      top(
-        [
-          ...cities
-            .filter((c) => nameOf(c.code) === name)
-            .reduce(
-              (m, c) => m.set(c.city, (m.get(c.city) ?? 0) + num(c.total)),
-              new Map<string, number>(),
-            ),
-        ].map(([city, t]) => ({ city, total: t })),
-        5,
-      );
-    const topicsOf = (name: string) =>
-      top(
-        [
-          ...topics
-            .filter((c) => nameOf(c.code) === name)
-            .reduce(
-              (m, c) => m.set(c.name, (m.get(c.name) ?? 0) + num(c.total)),
-              new Map<string, number>(),
-            ),
-        ].map(([topic, t]) => ({ name: topic, total: t })),
-        3,
-      );
-    const brandsOf = (name: string) => {
-      const acc = new Map<
-        number,
-        { brandId: number; name: string; isOwn: boolean } & Acc
-      >();
-      for (const b of brands.filter((x) => nameOf(x.code) === name)) {
-        const a = acc.get(b.brandId) ?? {
-          brandId: b.brandId,
-          name: b.name,
-          isOwn: !!Number(b.isOwn),
-          ...empty(),
+    const levels: Record<Level, Map<string, Acc>> = {
+      circle: new Map(),
+      region: new Map(),
+      area: new Map(),
+      city: new Map(),
+    };
+    const acc = (level: Level, name: string, parent: string | null) => {
+      const m = levels[level];
+      let a = m.get(name);
+      if (!a) {
+        a = {
+          name,
+          parent,
+          total: 0,
+          positive: 0,
+          neutral: 0,
+          negative: 0,
+          engagements: 0,
+          previousTotal: 0,
+          brands: new Map(),
+          topics: new Map(),
         };
-        a.total += num(b.total);
-        a.positive += num(b.positive);
-        a.neutral += num(b.neutral);
-        a.negative += num(b.negative);
-        acc.set(b.brandId, a);
+        m.set(name, a);
       }
-      const list = [...acc.values()];
-      const sum = list.reduce((s, b) => s + b.total, 0);
-      return top(list, 6).map((b) => ({
-        brandId: b.brandId,
-        name: b.name,
-        isOwn: b.isOwn,
-        ...mx(b),
-        sov: pct(b.total, sum),
-      }));
+      return a;
     };
+    let total = 0;
+    let located = 0;
+    for (const r of rows) {
+      const n = num(r.total);
+      total += n;
+      const k = keys(r);
+      if (k.length) located += n;
+      for (const [level, name, parent] of k) {
+        const a = acc(level, name, parent);
+        a.total += n;
+        a.positive += num(r.positive);
+        a.neutral += num(r.neutral);
+        a.negative += num(r.negative);
+        a.engagements += num(r.engagements);
+      }
+    }
+    let previousTotal = 0;
+    for (const r of prevRows) {
+      previousTotal += num(r.total);
+      for (const [level, name, parent] of keys(r))
+        acc(level, name, parent).previousTotal += num(r.total);
+    }
+    for (const r of brandRows)
+      for (const [level, name, parent] of keys(r)) {
+        const a = acc(level, name, parent);
+        a.brands.set(
+          num(r.brandId),
+          (a.brands.get(num(r.brandId)) ?? 0) + num(r.total),
+        );
+      }
+    for (const r of topicRows)
+      for (const [level, name, parent] of keys(r))
+        if (level === 'region' || level === 'area') {
+          const a = acc(level, name, parent);
+          a.topics.set(r.name, (a.topics.get(r.name) ?? 0) + num(r.total));
+        }
 
-    const areaOf = areaOfProvince(areaGroups);
-    const provinces = [...prov.entries()].map(([name, a]) => {
-      const before = prevProv.get(name) ?? 0;
+    const brandInfo = new Map(brands.map((b) => [b.id, b]));
+    const view = (a: Acc) => {
+      const brandTotal = [...a.brands.values()].reduce((s, x) => s + x, 0);
       return {
-        name,
-        code: PROVINCE_CODE[name] ?? null,
-        area: areaOf.get(name) ?? OTHER_AREA,
+        name: a.name,
+        parent: a.parent,
         ...mx(a),
         engagements: a.engagements,
         share: pct(a.total, located),
-        previousTotal: before,
-        change: growth(a.total, before),
-        cities: citiesOf(name),
-        topics: topicsOf(name),
-        brands: brandsOf(name),
+        previousTotal: a.previousTotal,
+        change: growth(a.total, a.previousTotal),
+        brandMentions: brandTotal,
+        sov: Object.fromEntries(
+          [...a.brands].map(([id, n]) => [id, pct(n, brandTotal)]),
+        ),
+        topics: [...a.topics]
+          .sort((x, y) => y[1] - x[1])
+          .slice(0, 3)
+          .map(([name, n]) => ({ name, total: n })),
       };
-    });
-    provinces.sort((a, b) => b.total - a.total);
-
-    const areaNames = [...Object.keys(areaGroups), OTHER_AREA];
-    const areas = areaNames
-      .map((area) => {
-        const list = provinces.filter((p) => p.area === area);
-        const a = list.reduce(
-          (s, p) => ({
-            total: s.total + p.total,
-            positive: s.positive + p.positive,
-            neutral: s.neutral + p.neutral,
-            negative: s.negative + p.negative,
-            engagements: s.engagements + p.engagements,
-          }),
-          empty(),
+    };
+    const list = (level: Level, order?: string[]) =>
+      [...levels[level].values()]
+        .filter((a) => a.total > 0 || a.previousTotal > 0)
+        .map(view)
+        .sort((a, b) =>
+          order
+            ? (order.indexOf(a.name) + 1 || 99) -
+              (order.indexOf(b.name) + 1 || 99)
+            : b.total - a.total,
         );
-        const before = list.reduce((s, p) => s + p.previousTotal, 0);
-        return {
-          name: area,
-          provinces: (areaGroups[area] ?? list.map((p) => p.name)).length,
-          ...mx(a),
-          engagements: a.engagements,
-          share: pct(a.total, located),
-          previousTotal: before,
-          change: growth(a.total, before),
-          topProvinces: list
-            .slice(0, 3)
-            .map((p) => ({ name: p.name, total: p.total })),
-        };
-      })
-      .filter((a) => a.name !== OTHER_AREA || a.total > 0)
-      .sort((a, b) => b.total - a.total);
+    const presentBrands = [...new Set(brandRows.map((b) => num(b.brandId)))]
+      .map((id) => brandInfo.get(id))
+      .filter((b) => !!b)
+      .sort(
+        (a, b) =>
+          Number(b!.isOwn) - Number(a!.isOwn) || a!.name.localeCompare(b!.name),
+      )
+      .map((b) => ({
+        brandId: b!.id,
+        name: b!.name,
+        isOwn: b!.isOwn,
+        color: b!.color,
+      }));
 
     const bySource = Object.fromEntries(
       sources.map((s) => [s.source ?? 'unknown', num(s.total)]),
@@ -298,15 +282,18 @@ export class LocationsService {
       located,
       unlocated: total - located,
       locatedShare: pct(located, total),
-      previousTotal: prevTotal,
+      previousTotal,
       sources: {
         hasc: bySource.hasc ?? 0,
         text: bySource.text ?? 0,
         manual: bySource.manual ?? 0,
         unknown: bySource.unknown ?? 0,
       },
-      areas,
-      provinces,
+      brands: presentBrands,
+      circles: list('circle', CIRCLES),
+      regions: list('region', REGIONS),
+      areas: list('area'),
+      cities: list('city').slice(0, 50),
     };
   }
 
@@ -317,41 +304,63 @@ export class LocationsService {
   async setMentionLocation(
     projectId: number,
     mentionId: number,
-    input: { province: string | null; city?: string | null },
+    input: {
+      area?: string | null;
+      province?: string | null;
+      city?: string | null;
+    },
   ) {
     const row = await this.prisma.mention.findFirst({
       where: { id: mentionId, projectId },
       select: { id: true },
     });
     if (!row) throw new NotFoundException('Mention not found');
-    if (input.province === null) {
+    if (!input.area && !input.province) {
       // Back to automatic: clear the manual flag and recompute from HASC / text.
       await this.prisma.$executeRaw`
         UPDATE mentions m SET m.locationSource = NULL WHERE m.id = ${mentionId}`;
       await this.prisma.$executeRaw`
         UPDATE mentions m SET ${locationSet()} WHERE m.id = ${mentionId}`;
-    } else {
-      const code = PROVINCE_CODE[input.province];
-      if (!code)
-        throw new BadRequestException(`Unknown province: ${input.province}`);
-      const city = input.city?.trim().slice(0, 80) || null;
-      await this.prisma.mention.update({
-        where: { id: mentionId },
-        data: { province: code, city, locationSource: 'manual' },
-      });
+      return this.mentionLocation(mentionId);
     }
+    const area = input.area ? AREA_BY_NAME.get(input.area) : undefined;
+    if (input.area && !area)
+      throw new BadRequestException(`Unknown area: ${input.area}`);
+    const prov = input.province ?? area?.province ?? null;
+    const code = prov ? PROVINCE_CODE[prov] : null;
+    if (prov && !code)
+      throw new BadRequestException(`Unknown province: ${prov}`);
+    await this.prisma.mention.update({
+      where: { id: mentionId },
+      data: {
+        province: code,
+        city: input.city?.trim().slice(0, 80) || null,
+        region: area?.region ?? (prov ? (PROVINCE_REGION[prov] ?? null) : null),
+        area: area?.area ?? null,
+        locationSource: 'manual',
+      },
+    });
     return this.mentionLocation(mentionId);
   }
 
   async mentionLocation(mentionId: number) {
     const m = await this.prisma.mention.findUniqueOrThrow({
       where: { id: mentionId },
-      select: { id: true, province: true, city: true, locationSource: true },
+      select: {
+        id: true,
+        province: true,
+        city: true,
+        region: true,
+        area: true,
+        locationSource: true,
+      },
     });
     return {
       id: m.id,
       province: provinceName(m.province),
       city: m.city,
+      region: m.region,
+      area: m.area,
       source: m.locationSource,
     };
   }
@@ -416,7 +425,7 @@ export class LocationsService {
     const [r] = await this.prisma.$queryRaw<
       { total: unknown; located: unknown }[]
     >`
-      SELECT COUNT(*) AS total, CAST(SUM(province IS NOT NULL) AS SIGNED) AS located
+      SELECT COUNT(*) AS total, CAST(SUM(province IS NOT NULL OR region IS NOT NULL) AS SIGNED) AS located
       FROM mentions WHERE projectId = ${projectId}`;
     return { total: num(r?.total), located: num(r?.located) };
   }

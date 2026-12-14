@@ -62,16 +62,25 @@ export class ExecutiveService {
 
   async summary(projectId: number, dto: MentionFilterDto) {
     const f = await this.filters.resolve(projectId, dto);
-    const [overview, comp, matrix, threads, topics, discussed, areas] =
-      await Promise.all([
-        this.analytics.overview(projectId, dto),
-        this.analytics.competitors(projectId, dto, { includeTrend: false }),
-        this.positionMatrix(f),
-        this.threadTypes(f),
-        this.mainTopics(f),
-        this.mostDiscussed(f, 6),
-        this.locations.areas(projectId, dto),
-      ]);
+    const [
+      overview,
+      comp,
+      matrix,
+      threads,
+      topics,
+      discussed,
+      areas,
+      topicBrand,
+    ] = await Promise.all([
+      this.analytics.overview(projectId, dto),
+      this.analytics.competitors(projectId, dto, { includeTrend: false }),
+      this.positionMatrix(f),
+      this.threadTypes(f),
+      this.mainTopics(f),
+      this.mostDiscussed(f, 6),
+      this.locations.areas(projectId, dto),
+      this.topicByBrand(f),
+    ]);
     return {
       period: periodOf(f),
       headline: {
@@ -90,15 +99,19 @@ export class ExecutiveService {
       threadTypes: threads,
       mainTopics: topics,
       mostDiscussed: discussed,
+      topicByBrand: topicBrand,
       areas: {
         located: areas.located,
         locatedShare: areas.locatedShare,
-        top: areas.areas.slice(0, 5).map((a) => ({
-          name: a.name,
-          total: a.total,
-          netSentiment: a.netSentiment,
-          change: a.change,
-        })),
+        top: [...areas.regions]
+          .sort((a, b) => b.total - a.total)
+          .slice(0, 5)
+          .map((a) => ({
+            name: a.name,
+            total: a.total,
+            netSentiment: a.netSentiment,
+            change: a.change,
+          })),
       },
     };
   }
@@ -198,6 +211,91 @@ export class ExecutiveService {
       brands,
       nearRatio: NEAR_RATIO,
       minChannelMentions: MIN_CHANNEL_MENTIONS,
+    };
+  }
+
+  /**
+   * Topic x brand: what share of each brand's mentions is about each topic, and how well that topic
+   * engages for the brand (engagement per mention in the topic ÷ the brand's own average; 1.0× = usual).
+   */
+  async topicByBrand(f: ResolvedFilter) {
+    const [cells, totals] = await Promise.all([
+      this.prisma.$queryRaw<
+        {
+          categoryId: number;
+          name: string;
+          brandId: number;
+          total: unknown;
+          engagements: unknown;
+        }[]
+      >`
+        SELECT c.id AS categoryId, c.name AS name, mb.brandId AS brandId, COUNT(*) AS total,
+               CAST(SUM(m.engagements) AS SIGNED) AS engagements
+        FROM mention_categories mc
+        JOIN mentions m ON m.id = mc.mentionId
+        JOIN categories c ON c.id = mc.categoryId
+        JOIN mention_brands mb ON mb.mentionId = m.id
+        WHERE ${mentionSqlWhere(f)}
+          ${f.brandIds ? Prisma.sql`AND mb.brandId IN (${Prisma.join(f.brandIds)})` : Prisma.empty}
+        GROUP BY c.id, c.name, mb.brandId`,
+      this.prisma.$queryRaw<
+        {
+          brandId: number;
+          name: string;
+          isOwn: unknown;
+          total: unknown;
+          engagements: unknown;
+        }[]
+      >`
+        SELECT b.id AS brandId, b.name AS name, b.isOwn AS isOwn, COUNT(*) AS total,
+               CAST(SUM(m.engagements) AS SIGNED) AS engagements
+        FROM mention_brands mb
+        JOIN mentions m ON m.id = mb.mentionId
+        JOIN brands b ON b.id = mb.brandId
+        WHERE ${mentionSqlWhere(f)}
+          ${f.brandIds ? Prisma.sql`AND mb.brandId IN (${Prisma.join(f.brandIds)})` : Prisma.empty}
+        GROUP BY b.id, b.name, b.isOwn`,
+    ]);
+    const brands = totals
+      .map((b) => ({
+        brandId: num(b.brandId),
+        name: b.name,
+        isOwn: !!Number(b.isOwn),
+        total: num(b.total),
+        avg: num(b.total) ? num(b.engagements) / num(b.total) : 0,
+      }))
+      .sort((a, b) => Number(b.isOwn) - Number(a.isOwn) || b.total - a.total);
+    const byId = new Map(brands.map((b) => [b.brandId, b]));
+    const topicNames = new Map(cells.map((c) => [num(c.categoryId), c.name]));
+    const topics = [...topicNames.entries()]
+      .map(([id, name]) => {
+        const mine = cells.filter((c) => num(c.categoryId) === id);
+        return {
+          categoryId: id,
+          name,
+          total: mine.reduce((s, c) => s + num(c.total), 0),
+          cells: Object.fromEntries(
+            mine.map((c) => {
+              const b = byId.get(num(c.brandId))!;
+              const n = num(c.total);
+              const per = n ? num(c.engagements) / n : 0;
+              return [
+                num(c.brandId),
+                {
+                  mentions: n,
+                  share: pct(n, b.total),
+                  // Only meaningful with a few mentions and some engagement.
+                  index: n >= 3 && b.avg > 0 ? round2(per / b.avg) : null,
+                },
+              ];
+            }),
+          ),
+        };
+      })
+      .sort((a, b) => b.total - a.total);
+    return {
+      brands: brands.map(({ avg: _a, ...b }) => b),
+      topics,
     };
   }
 

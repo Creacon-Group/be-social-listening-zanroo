@@ -9,18 +9,17 @@ import {
   toWibYmd,
 } from '../mentions/mention-filter.js';
 import { brandExistsSql, mentionSqlWhere } from '../mentions/mention-sql.js';
-import {
-  areaOfProvince,
-  OTHER_AREA,
-  provinceName,
-} from '../locations/areas.js';
+import { CIRCLE_OF_REGION, provinceName } from '../locations/areas.js';
 import { metrics } from './analytics.service.js';
 
 export const RANK_DIMENSIONS = [
   'topic',
   'brand',
-  'province',
+  'circle',
+  'region',
   'area',
+  'city',
+  'province',
   'channel',
   'keyword',
   'group',
@@ -201,6 +200,27 @@ export class RankingService {
     };
   }
 
+  /** Private groups in the project (all time), most active first, for the group filter. */
+  async groups(projectId: number) {
+    const rows = await this.prisma.$queryRaw<
+      { name: string | null; total: unknown; last: Date }[]
+    >`
+      SELECT LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.extra, '$.where')), 190) AS name, COUNT(*) AS total,
+             MAX(m.publishedAt) AS last
+      FROM mentions m
+      WHERE m.projectId = ${projectId} AND m.isGroup = 1
+      GROUP BY name
+      ORDER BY total DESC
+      LIMIT 200`;
+    return rows
+      .filter((r) => r.name)
+      .map((r) => ({
+        name: r.name!,
+        total: num(r.total),
+        lastPost: toWibYmd(new Date(r.last)),
+      }));
+  }
+
   /** Volume and sentiment per dimension value in one window. */
   private async counts(
     projectId: number,
@@ -261,21 +281,38 @@ export class RankingService {
           FROM mentions m WHERE ${where} ${brandExists} AND m.isGroup = 1
           GROUP BY k`;
         break;
+      case 'circle':
+      case 'region': {
+        const raw = await this.prisma.$queryRaw<Raw[]>`
+          SELECT m.region AS k, ${C}
+          FROM mentions m WHERE ${where} ${brandExists} AND m.region IS NOT NULL
+          GROUP BY m.region`;
+        rows =
+          dim === 'region'
+            ? raw
+            : raw.map((r) => ({
+                ...r,
+                k: CIRCLE_OF_REGION.get(String(r.k)) ?? r.k,
+              }));
+        break;
+      }
+      case 'area':
+      case 'city':
+        rows = await this.prisma.$queryRaw<Raw[]>`
+          SELECT ${dim === 'area' ? Prisma.sql`m.area` : Prisma.sql`m.city`} AS k, ${C}
+          FROM mentions m WHERE ${where} ${brandExists}
+          GROUP BY k`;
+        break;
       default: {
-        // province / area: group codes into province names (Zanroo uses older codes too)
+        // province: group codes into province names (Zanroo uses older codes too)
         const raw = await this.prisma.$queryRaw<Raw[]>`
           SELECT m.province AS k, ${C}
           FROM mentions m WHERE ${where} ${brandExists} AND m.province IS NOT NULL
           GROUP BY m.province`;
-        const { areaGroups } = await this.filters.settings(projectId);
-        const areaOf = areaOfProvince(areaGroups);
-        rows = raw.map((r) => {
-          const name = provinceName(String(r.k)) ?? String(r.k);
-          return {
-            ...r,
-            k: dim === 'area' ? (areaOf.get(name) ?? OTHER_AREA) : name,
-          };
-        });
+        rows = raw.map((r) => ({
+          ...r,
+          k: provinceName(String(r.k)) ?? String(r.k),
+        }));
       }
     }
     const merged = new Map<string, Counts>();
