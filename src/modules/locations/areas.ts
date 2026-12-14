@@ -24,7 +24,7 @@ export const DEFAULT_AREA_GROUPS: AreaGroups = {
   'Jakarta & Banten': ['DKI Jakarta', 'Banten'],
   'Jawa Barat': ['Jawa Barat'],
   'Jawa Tengah & DIY': ['Jawa Tengah', 'DI Yogyakarta'],
-  'Jawa Timur, Bali & Nusa Tenggara': [
+  'Jawa Timur & Bali Nusra': [
     'Jawa Timur',
     'Bali',
     'Nusa Tenggara Barat',
@@ -37,7 +37,7 @@ export const DEFAULT_AREA_GROUPS: AreaGroups = {
     'Kalimantan Timur',
     'Kalimantan Utara',
   ],
-  'Sulawesi, Maluku & Papua': [
+  'Sulawesi & Maluku Papua': [
     'Sulawesi Utara',
     'Gorontalo',
     'Sulawesi Tengah',
@@ -77,7 +77,8 @@ export function areaGroupsOf(stored: unknown): AreaGroups {
   for (const [area, list] of Object.entries(
     stored as Record<string, unknown>,
   )) {
-    const name = area.trim().slice(0, 80);
+    // Commas separate values in query strings (?areas=A,B), so they can't be part of a name.
+    const name = area.replace(/,/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
     if (!name || !Array.isArray(list)) continue;
     const provinces = list.filter(
       (p): p is string =>
