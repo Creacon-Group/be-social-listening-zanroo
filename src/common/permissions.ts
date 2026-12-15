@@ -66,7 +66,7 @@ const VIEW: Permission[] = ALL_PERMISSIONS.filter(
   (p) => p.endsWith('.view') || p === 'assistant.use' || p === 'reports.export',
 );
 
-/** Defaults per role; same rights ANALYST/VIEWER had before per-project permissions. */
+/** Defaults per role. ANALYST can also open the Manage pages (upload, categories, settings). */
 export const ROLE_PRESETS: Record<'ANALYST' | 'VIEWER', Permission[]> = {
   VIEWER: VIEW,
   ANALYST: [
@@ -77,6 +77,8 @@ export const ROLE_PRESETS: Record<'ANALYST' | 'VIEWER', Permission[]> = {
     'geo.manage',
     'reports.email',
     'data.upload',
+    'categories.manage',
+    'settings.manage',
   ],
 };
 

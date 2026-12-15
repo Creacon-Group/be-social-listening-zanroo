@@ -19,6 +19,17 @@ describe('effectivePermissions', () => {
     expect(effectivePermissions('VIEWER', null)).not.toContain('data.upload');
   });
 
+  it('opens the Manage pages to ANALYST but not VIEWER by default', () => {
+    for (const p of [
+      'data.upload',
+      'categories.manage',
+      'settings.manage',
+    ] as const) {
+      expect(effectivePermissions('ANALYST', null)).toContain(p);
+      expect(effectivePermissions('VIEWER', null)).not.toContain(p);
+    }
+  });
+
   it('uses stored keys and drops unknown ones', () => {
     expect(
       effectivePermissions('VIEWER', ['mentions.view', 'nope', 7]),

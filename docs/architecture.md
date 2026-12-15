@@ -75,7 +75,7 @@ Module `src/modules/geo`. Measures how AI models answer consumer questions about
 Guards run in order: rate limit → JWT (role re-read from the database on every request, so role changes and deleted users apply at once) → `@Roles` → `ProjectAccessGuard`.
 
 - **Role** (`users.role`) is global. `SUPERADMIN` and `ADMIN` have every permission in every project. `ANALYST` and `VIEWER` only see projects they are a member of.
-- **Permissions** are per project, on `project_members.permissions` (JSON array of keys from `src/common/permissions.ts`). `NULL` means "follow the role preset" (`ROLE_PRESETS`), which matches the rights ANALYST/VIEWER had before this feature.
+- **Permissions** are per project, on `project_members.permissions` (JSON array of keys from `src/common/permissions.ts`). `NULL` means "follow the role preset" (`ROLE_PRESETS`): VIEWER reads; ANALYST also gets the actions, including the Manage pages (`data.upload`, `categories.manage`, `settings.manage`).
 - Routes with `:projectId` declare `@RequirePermission(...)` (any of). Endpoints shared by several pages list every page that uses them, e.g. `analytics/competitors` accepts `overview.view` or `competitors.view`. Non-members get 404 (the project is not revealed); members without the permission get 403.
 - `GET /projects/:projectId/access` returns `{ role, permissions }`; the frontend uses it to hide menus and show its 403 screen. The backend remains the enforcement point.
 - Superadmin management lives under `/admin/*` (`AdminController`): projects, brands, members and their permissions, user roles.
